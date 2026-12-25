@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Jacobi for the 1D Poisson equation</title>
+  <style>
+    body {
+      margin: 0;
+      background: #f5f6f2;
+      color: #152e39;
+      font: 17px/1.55 system-ui;
+    }
+    main {
+      max-width: 800px;
+      margin: auto;
+      padding: 40px 5%;
+    }
+    h1,
+    h2 {
+      line-height: 1.15;
+      letter-spacing: -0.035em;
+    }
+    h1 {
+      font-size: clamp(32px, 6vw, 50px);
+      margin: 12px 0;
+    }
+    h2 {
+      margin-top: 36px;
+    }
+    small,
+    b {
+      color: #006e63;
+    }
+    section {
+      background: white;
+      border: 1px solid #d7e1dc;
+      border-radius: 16px;
+      padding: 4%;
+      margin: 20px 0;
+    }
+    pre,
+    .formula {
+      overflow: auto;
+      padding: 16px;
+      border-radius: 10px;
+      background: #153341;
+      color: #f6fffb;
+      font: 15px/1.65 monospace;
+    }
+    .formula {
+      background: #dff1e9;
+      color: #10493e;
+    }
+    button {
+      font: inherit;
+      border: 1px solid #a8c5bf;
+      background: white;
+      color: #12453e;
+      border-radius: 8px;
+      padding: 8px 13px;
+      cursor: pointer;
+    }
+    button:first-child {
+      background: #006e63;
+      color: white;
+    }
+    button:hover {
+      filter: brightness(0.92);
+    }
+    nav,
+    header {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: space-between;
+    }
+    nav {
+      justify-content: start;
+    }
+    svg {
+      width: 100%;
+      display: block;
+      margin: 14px 0;
+    }
+    output {
+      font: 15px/1.6 monospace;
+      display: block;
+      margin: 12px 0;
+      overflow-wrap: anywhere;
+    }
+  </style>
+  <main>
+    <small>NUMERICAL METHODS &nbsp; / &nbsp; 1D POISSON</small>
+    <h1>Solving for pressure with Jacobi</h1>
+    <p>
+      Each grid point uses its two neighbors from the previous iteration (迭代).
+      Compute all the new pressures, then swap the two arrays.
+    </p>
+    <h2>1. Rearrange the equation</h2>
+    <p>
+      Start with p″(x) = f(x). In your pressure correction step, f = (ρ/Δt)
+      ∇·U_star. For this example, use f = −2 on [0, 1] and fix both endpoint
+      pressures at zero.
+    </p>
+    <div class="formula">
+      [p[i−1] − 2p[i] + p[i+1]] / h² = f[i]<br /><br />
+      next[i] = (p[i−1] + p[i+1] − h² f[i]) / 2
+    </div>
+    <p>
+      Here h is the grid spacing (网格间距). The minus sign in front of f comes
+      from solving for p[i]. If your equation starts with −p″ = f, that sign
+      becomes a plus.
+    </p>
+    <h2>2. Try one iteration</h2>
+    <p>
+      Eight intervals give nine points and h = 1/8. Starting from zero, each
+      interior point gets (0 + 0 + 2/64) / 2 = <b>0.015625</b> on the first
+      step. Watch how the second step changes the points near the walls.
+    </p>
+    <section>
+      <header><b id="count"></b><span>┄ Exact solution x(1 − x)</span></header>
+      <svg
+        viewBox="0 0 480 211"
+        role="img"
+        aria-label="Computed pressure at nine points compared with the exact parabola"
+      >
+        <path d="M40 25H456 M40 105H456 M40 185H456" stroke="#d6dfdf" />
+        <g font-size="13" fill="#45616c">
+          <text x="5" y="30">0.25</text>
+          <text x="20" y="188">0</text>
+          <text x="36" y="205">0</text>
+          <text x="234" y="205">0.5</text>
+          <text x="452" y="205">1</text>
+        </g>
+        <path
+          d="M40 185 Q248 -135 456 185"
+          stroke="#697e92"
+          fill="none"
+          stroke-width="2"
+          stroke-dasharray="6 5"
+        />
+        <polyline id="curve" fill="none" stroke="#00796c" stroke-width="3" />
+        <g id="dots" fill="#00796c"></g>
+      </svg>
+      <nav>
+        <button onclick="advance(1)">Step once</button
+        ><button onclick="advance(10)">+10 steps</button
+        ><button onclick="resetGrid()">Reset</button>
+      </nav>
+      <output id="stats" aria-live="polite"></output>
+      <small
+        >The residual (残差) measures how far the current pressures are from
+        satisfying the discrete equation. Stop when the largest absolute
+        residual falls below 10⁻⁶.</small
+      >
+    </section>
+    <h2>3. Implement it in C++</h2>
+    <p>
+      Both vectors start with zero endpoints. Only indices 1 through 7 change.
+      Reading and writing the same array would let later points use fresh values
+      and change the method.
+    </p>
+    <pre><code>#include &lt;algorithm&gt;
+#include &lt;cmath&gt;
+#include &lt;iostream&gt;
+#include &lt;vector&gt;
+
+int main() {
+    constexpr int n = 8;  // intervals
+    constexpr double h = 1.0 / n;
+    constexpr double tol = 1e-6;
+    std::vector&lt;double&gt; p(n + 1), next(n + 1);
+    std::vector&lt;double&gt; f(n + 1, -2.0);
+
+    for (int k = 0; k &lt; 10000; ++k) {
+        double residual = 0.0;
+        for (int i = 1; i &lt; n; ++i) {
+            const double neighbors = p[i-1] + p[i+1];
+            const double lap = (neighbors - 2*p[i]) / (h*h);
+            residual = std::max(residual, std::abs(lap - f[i]));
+            next[i] = (neighbors - h*h*f[i]) / 2;
+        }
+        if (residual &lt; tol) {
+            std::cout &lt;&lt; k &lt;&lt; " steps, midpoint = " &lt;&lt; p[n/2];
+            return 0;
+        }
+        p.swap(next);
+    }
+    std::cerr &lt;&lt; "Iteration limit reached";
+    return 1;
+}</code></pre>
+    <p>
+      <b>Check your result.</b> The midpoint should approach 0.25. The residual
+      is computed from p, so the code checks it before swapping.
+    </p>
+    <h2>4. Connect it to your velocity grid</h2>
+    <p>
+      For pressure at cell centers and velocity at faces, compute the source
+      term (源项) for each cell using
+    </p>
+    <pre>f[i] = (rho / dt) * (u_star[i+1] - u_star[i]) / dx;</pre>
+    <p>
+      This example places pressure directly on the endpoints. On your staggered
+      grid the first and last pressure values lie half a cell inside the walls.
+      Derive their equations from your wall conditions before reusing the loop.
+      If both walls prescribe only the pressure gradient, check that the source
+      and boundary fluxes agree and fix a pressure reference, for example by
+      setting the mean pressure to zero.
+    </p>
+  </main>
+  <script>
+    const el = (id) => document.getElementById(id);
+    let p, next, k;
+    function resetGrid() {
+      p = Array(9).fill(0);
+      next = p.slice();
+      k = 0;
+      draw();
+    }
+    function advance(steps) {
+      for (let j = 0; j < steps; j++) {
+        for (let i = 1; i < 8; i++)
+          next[i] = (p[i - 1] + p[i + 1] + 2 / 64) / 2;
+        [p, next] = [next, p];
+        k++;
+      }
+      draw();
+    }
+    function draw() {
+      let r = 0;
+      for (let i = 1; i < 8; i++)
+        r = Math.max(r, Math.abs(64 * (p[i - 1] + p[i + 1] - 2 * p[i]) + 2));
+      el("count").textContent = "Iteration " + k;
+      el("stats").textContent =
+        "p[4] = " +
+        p[4].toFixed(6) +
+        " · Max residual = " +
+        r.toExponential(3) +
+        (r < 1e-6 ? " · Converged" : "");
+      el("curve").setAttribute(
+        "points",
+        p.map((v, i) => [40 + i * 52, 185 - v * 640].join(",")).join(" "),
+      );
+      el("dots").innerHTML = p
+        .map(
+          (v, i) =>
+            '<circle cx="' +
+            (40 + i * 52) +
+            '" cy="' +
+            (185 - v * 640) +
+            '" r="5"><title>p[' +
+            i +
+            "] = " +
+            v.toFixed(6) +
+            "</title></circle>",
+        )
+        .join("");
+    }
+    resetGrid();
+  </script>
+</html>
